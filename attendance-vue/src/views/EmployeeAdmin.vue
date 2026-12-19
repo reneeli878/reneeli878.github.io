@@ -76,6 +76,7 @@
                     <option value="在職">在職</option>
                     <option value="離職">離職</option>
                     <option value="停用">停用</option>
+                    <option value="待建檔">待建檔</option>
                   </select>
                 </div>
 
@@ -89,7 +90,7 @@
               </div>
 
               <div class="mb-3 flex items-center justify-between gap-2.5">
-                <h2 class="m-0 text-[1rem] font-bold">員工列表</h2>
+                <h2 class="m-0 text-[1rem] font-bold">員工列表 <span class="text-xs text-slate-500">（{{ filteredEmployees.length }} / {{ employees.length }} 人）</span></h2>
                 <button
   @click="fetchEmployees"
   :disabled="loadingEmployees"
@@ -99,6 +100,10 @@
 </button>
               </div>
 
+              <div v-if="employeeWarnings.length" class="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <div v-for="(warning, index) in employeeWarnings" :key="index">{{ warning }}</div>
+              </div>
+
               <div v-if="!filteredEmployees.length && !loadingEmployees" class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-4 text-sm text-slate-500">
                 目前沒有符合條件的員工資料。
               </div>
@@ -106,14 +111,14 @@
               <div class="grid gap-2.5">
                 <button
                   v-for="employee in filteredEmployees"
-                  :key="employee.userId || employee.employeeCode"
+                  :key="employee._listKey"
                   @click="editEmployee(employee)"
                   class="w-full rounded-xl border border-slate-200 bg-[#fbfdff] px-3 py-3 text-left transition hover:border-slate-300 hover:bg-white"
                 >
                   <div class="flex items-start justify-between gap-3">
                     <div class="min-w-0 flex-1">
                       <div class="flex flex-wrap items-center gap-2">
-                        <strong class="text-[0.95rem] font-bold text-slate-800">{{ employee.employeeName || '未命名員工' }}</strong>
+                        <strong class="text-[0.95rem] font-bold text-slate-800">{{ employee.employeeName || employee.lineName || '待補姓名' }}</strong>
                         <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{{ employee.employeeCode || '--' }}</span>
                       </div>
                       <div class="mt-1 text-[0.8rem] leading-[1.55] text-slate-500">
@@ -226,6 +231,7 @@ const currentUser = ref({
 const keyword = ref('')
 const statusFilter = ref('all')
 const employees = ref([])
+const employeeWarnings = ref([])
 const loadingEmployees = ref(false)
 const savingEmployee = ref(false)
 const editingMode = ref('create')
@@ -277,6 +283,32 @@ function filterReviewRecords(records) {
   }
 
   return withoutSelf.filter(record => isReviewedStatus(record.status))
+}
+
+const employeeText = value => String(value ?? '').trim()
+const statusRank = status => ({ '在職': 0, '待建檔': 1, '停用': 2, '離職': 4 }[status] ?? 3)
+const codeRank = code => /^SC/i.test(code) ? 0 : /^PT/i.test(code) ? 1 : code ? 2 : 3
+
+function prepareEmployeeList(records) {
+  const seen = new Set()
+  const fields = ['employeeCode', 'userId', 'employeeName', 'lineName', 'department', 'title', 'hireDate', 'status', 'role']
+  return records.flatMap((record, index) => {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return []
+    const employee = { ...record }
+    fields.forEach(field => { employee[field] = employeeText(employee[field]) })
+    if (!employee.employeeCode && !employee.userId && !employee.employeeName && !employee.lineName) return []
+    const key = employee.employeeCode
+      ? 'code:' + employee.employeeCode.toUpperCase()
+      : employee.userId ? 'uid:' + employee.userId : 'row:' + index
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ ...employee, _listKey: employee._listKey || 'local:' + index }]
+  }).sort((a, b) =>
+    statusRank(a.status) - statusRank(b.status) ||
+    codeRank(a.employeeCode) - codeRank(b.employeeCode) ||
+    a.employeeCode.localeCompare(b.employeeCode, 'en', { numeric: true, sensitivity: 'base' }) ||
+    a.employeeName.localeCompare(b.employeeName, 'zh-TW')
+  )
 }
 
 const filteredEmployees = computed(() => {
@@ -600,7 +632,7 @@ function applyReviewedRecord({ payload, record }) {
 }
 
 async function fetchEmployeeProfile(userId) {
-  const response = await fetch(`${GAS_WEB_APP_URL}?action=getEmployee&userId=${encodeURIComponent(userId)}`)
+  const response = await fetch(`${GAS_WEB_APP_URL}?action=getEmployee&userId=${encodeURIComponent(userId)}`, { cache: 'no-store' })
   const result = await response.json()
   if (!result.ok) throw new Error(result.message || '讀取員工資料失敗')
   return result.employee || null
@@ -654,18 +686,27 @@ async function initLiff() {
 }
 
 async function fetchEmployees() {
+  if (loadingEmployees.value) return
   loadingEmployees.value = true
+  employeeWarnings.value = []
   message.value = ''
 
   try {
-    const response = await fetch(`${GAS_WEB_APP_URL}?action=getEmployees`)
+    const response = await fetch(`${GAS_WEB_APP_URL}?action=getEmployees`, { cache: 'no-store' })
     const result = await response.json()
 
     if (!result.ok || !Array.isArray(result.records)) {
       throw new Error(result.message || '讀取員工資料失敗')
     }
 
-    employees.value = result.records
+    employees.value = prepareEmployeeList(result.records)
+    employeeWarnings.value = Array.isArray(result.warnings) ? result.warnings : []
+    if (result.duplicates) {
+      employeeWarnings.value = [`已略過 ${result.duplicates} 筆重複識別值，原試算表保留不變。`, ...employeeWarnings.value]
+    }
+    if (result.records.length > employees.value.length) {
+      employeeWarnings.value = [...employeeWarnings.value, '已略過空白或重複列；請同步更新 GAS 員工 API。']
+    }
   } catch (error) {
     message.value = error.message || '讀取員工資料失敗'
     employees.value = []
