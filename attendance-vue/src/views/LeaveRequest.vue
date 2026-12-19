@@ -76,6 +76,31 @@
   </select>
 </div>
 
+            <div class="md:col-span-2">
+              <label class="mb-1 block text-[0.78rem] font-bold text-slate-500">請假數量與單位</label>
+              <div class="grid grid-cols-[1fr_120px] gap-2 max-sm:grid-cols-[1fr_96px]">
+  <input
+    v-model.number="form.amount"
+    type="number"
+    min="0"
+    step="0.5"
+    placeholder="輸入數字"
+    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[0.92rem] outline-none focus:border-sky-300"
+  />
+
+  <select
+    v-model="form.unit"
+    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[0.92rem] outline-none focus:border-sky-300"
+  >
+    <option value="小時">小時</option>
+    <option value="天">天</option>
+  </select>
+</div>
+              <p class="mt-1 text-xs text-slate-500">
+                {{ form.unit === '小時' ? '請選擇日期與開始、結束時間。' : '按天申請只需選日期；如需指定時段，請切換為小時。' }}
+              </p>
+            </div>
+
             <div>
               <label class="mb-1 block text-[0.78rem] font-bold text-slate-500">開始日期</label>
               <input
@@ -111,27 +136,6 @@
                 class="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[0.92rem] outline-none focus:border-sky-300"
               />
             </div>
-
-            <div class="grid grid-cols-[1fr_120px] gap-2 max-sm:grid-cols-[1fr_96px]">
-  <input
-    v-model.number="form.amount"
-    type="number"
-    min="0"
-    step="0.5"
-    placeholder="輸入數字"
-    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[0.92rem] outline-none focus:border-sky-300"
-  />
-
-  <select
-    v-model="form.unit"
-    class="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[0.92rem] outline-none focus:border-sky-300"
-  >
-    <option value="小時">小時</option>
-    <option value="天">天</option>
-  </select>
-</div>
-
-            
 
             <div class="md:col-span-2">
               <label class="mb-1 block text-[0.78rem] font-bold text-slate-500">請假原因</label>
@@ -270,8 +274,8 @@
 
                   <div class="mt-1 text-[0.82rem] leading-[1.55] text-slate-500">
                     區間：{{ record.startDate }} ~ {{ record.endDate }}
-                    <span v-if="record.unit === '小時'">
-                      （{{ record.startTime || '--:--' }} ~ {{ record.endTime || '--:--' }}）
+                    <span v-if="hasLeaveTimeRange(record)">
+                      （{{ record.startTime }} ~ {{ record.endTime }}）
                     </span>
                   </div>
 
@@ -418,6 +422,12 @@ const leaveSummary = computed(() => {
 
   return `${form.leaveType}｜${dateRange}${timeRange}｜共 ${hours} 小時`
 })
+
+// 儲存的 unit 為小時不代表申請時有填時段（按天也會轉換成小時）。
+function hasLeaveTimeRange(record) {
+  const isTime = value => /^\d{2}:\d{2}(?::\d{2})?$/.test(String(value ?? '').trim())
+  return isTime(record.startTime) && isTime(record.endTime)
+}
 
 const filteredLeaveRecords = computed(() => {
   if (recordFilter.value === REVIEW_FILTER.PENDING) {
@@ -647,8 +657,8 @@ if (form.leaveType === '病假' && !form.attachmentBase64) {
       unit: '小時',
       startDate: form.startDate,
       endDate: form.endDate,
-      startTime: form.startTime,
-      endTime: form.endTime,
+      startTime: form.unit === '小時' ? form.startTime : '',
+      endTime: form.unit === '小時' ? form.endTime : '',
       amount: leaveAmountHours,
       reason: form.reason,
       managerName: form.managerName,
